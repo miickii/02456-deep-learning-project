@@ -9,8 +9,10 @@ from protgen.data import ProteinDataset, IGNORE_INDEX
 from torch.utils.data import DataLoader
 
 from protgen.models.mlp import NGramMLP
+from protgen.models.transformer import TransformerModel
 
-BATCH_SIZE = 32
+
+BATCH_SIZE = 1024
 LR = 0.001
 EPOCHS = 40
 PATIENCE = 5
@@ -26,7 +28,7 @@ elif torch.backends.mps.is_available():
 else:
     DEVICE = torch.device("cpu")
 
-NUM_WORKERS = 0 if DEVICE != "cuda:0" else 4
+NUM_WORKERS = 0
 
 train_data = ProteinDataset(path_to_data="data/train.csv")
 val_data = ProteinDataset(path_to_data="data/val.csv")
@@ -44,7 +46,7 @@ def train_MLP(model, opt, context, epochs, device):
     epochs_without_improvement = 0
     for epoch in range(epochs):
 
-        if epochs_without_improvement > PATIENCE:
+        if epochs_without_improvement >= PATIENCE:
             print(f"--- Early stopping ---")
             break
 
@@ -93,7 +95,9 @@ def train_MLP(model, opt, context, epochs, device):
                 epochs_without_improvement += 1
 
         print(f"train loss: {train_loss:.4f} \t val loss: {val_loss:.4f}")
-    
+
+    model.load_state_dict(best_model)
+    model.eval()
     with torch.no_grad():
         test_loss = 0.0
         for x, x_shifted, _, _ in TEST_LOADER:
@@ -113,8 +117,80 @@ def train_MLP(model, opt, context, epochs, device):
     torch.save(best_model, SAVE_DIR+"3Gram_mlp.pt")
     print(f"Saved best model state dict to: {SAVE_DIR+"3Gram_mlp.pt"}")
 
+def train_Transformer(model, opt, epochs, device):
+
+    train_losses, val_losses = [], []
+    best_val_loss = 1e6
+    best_model = model.state_dict()
+    epochs_without_improvement = 0
+    for epoch in range(epochs):
+
+        if epochs_without_improvement >= PATIENCE:
+            print(f"--- Early stopping ---")
+            break
+
+        train_loss = 0.0
+        print(f"Starting epoch {epoch}")
+
+        model.train()
+        for x, x_shifted, _, _ in TRAIN_LOADER:
+            x, x_shifted = x.to(device), x_shifted.to(device)
+            logits = model(x)
+            loss = F.cross_entropy(logits.reshape(-1, 23), x_shifted.reshape(-1), ignore_index=IGNORE_INDEX)
+            
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+
+            train_loss += loss.detach().item()
+
+        train_loss = train_loss / len(TRAIN_LOADER)
+        train_losses.append(train_loss)
+
+        model.eval()
+        with torch.no_grad():
+            val_loss = 0.0
+            for x, x_shifted, _, _ in VAL_LOADER:
+                    x, x_shifted = x.to(device), x_shifted.to(device)
+                    logits = model(x)
+                    loss = F.cross_entropy(logits.reshape(-1, 23), x_shifted.reshape(-1), ignore_index=IGNORE_INDEX)
+            
+                    val_loss += loss.detach().item()
+            val_loss = val_loss / len(VAL_LOADER)
+            val_losses.append(val_loss)
+            if val_loss < best_val_loss:
+                epochs_without_improvement = 0
+                best_model = copy.deepcopy(model.state_dict())
+                best_val_loss = val_loss
+            else:
+                epochs_without_improvement += 1
+
+        print(f"train loss: {train_loss:.4f} \t val loss: {val_loss:.4f}")
+
+    model.load_state_dict(best_model)
+    model.eval()
+    with torch.no_grad():
+        test_loss = 0.0
+        for x, x_shifted, _, _ in TEST_LOADER:
+                x, x_shifted = x.to(device), x_shifted.to(device)
+                logits = model(x)
+                loss = F.cross_entropy(logits.reshape(-1, 23), x_shifted.reshape(-1), ignore_index=IGNORE_INDEX)
+        
+                test_loss += loss.detach().item()
+        test_loss = test_loss / len(TEST_LOADER)
+
+    print(f"Final test loss: {test_loss:.4f}")
+
+    torch.save(best_model, SAVE_DIR+"Transformer.pt")
+    print(f"Saved best model state dict to: {SAVE_DIR+"Transformer.pt"}")
+
 if __name__ == "__main__":
-    model = NGramMLP(context=CONTEXT).to(DEVICE)
+    # model = NGramMLP(context=CONTEXT).to(DEVICE)
+    # opt = torch.optim.Adam(model.parameters(), lr=LR)
+
+    # train_MLP(model=model, opt=opt, context=CONTEXT, epochs=EPOCHS, device=DEVICE)
+    
+    model = TransformerModel().to(DEVICE)
     opt = torch.optim.Adam(model.parameters(), lr=LR)
 
-    train_MLP(model=model, opt=opt, context=CONTEXT, epochs=EPOCHS, device=DEVICE)
+    train_Transformer(model=model, opt=opt, epochs=EPOCHS, device=DEVICE)

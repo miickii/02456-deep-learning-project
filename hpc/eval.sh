@@ -21,7 +21,7 @@
 ##BSUB -N
 
 set -eu
-cd "$(dirname "$0")/.."
+# cd "$(dirname "$0")/.."
 
 SETS="control_real control_shuffled mock_data"
 
