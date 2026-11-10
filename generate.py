@@ -53,6 +53,7 @@ if model_name == "mlp":
 
     out_df = pd.DataFrame({"sequence": seqs})
     out_df.to_csv("results/sequences/mlp_sequences.csv", index=False)
+    print("Saved generated sequences to: /results/sequences/mlp_sequences.csv")
 elif model_name == "transformer":
     model_path = "results/models/Transformer.pt"
     model = TransformerModel()
@@ -65,5 +66,6 @@ elif model_name == "transformer":
 
     out_df = pd.DataFrame({"sequence": seqs})
     out_df.to_csv("results/sequences/transformer_sequences.csv", index=False)
+    print("Saved generated sequences to: /results/sequences/transformer_sequences.csv")
 else:
     print(f"model name {model_name} invalid")

@@ -12,9 +12,9 @@ from protgen.models.mlp import NGramMLP
 from protgen.models.transformer import TransformerModel
 
 
-BATCH_SIZE = 1024
+BATCH_SIZE = 32
 LR = 0.001
-EPOCHS = 40
+EPOCHS = 5
 PATIENCE = 5
 CONTEXT = 3
 SAVE_DIR = "results/models/"
@@ -27,6 +27,8 @@ elif torch.backends.mps.is_available():
     DEVICE = torch.device("mps")
 else:
     DEVICE = torch.device("cpu")
+
+print(f"Device: {DEVICE}")
 
 NUM_WORKERS = 0
 

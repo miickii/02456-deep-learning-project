@@ -23,7 +23,7 @@
 set -eu
 # cd "$(dirname "$0")/.."
 
-SETS="control_real control_shuffled mock_data"
+SETS="mlp_sequences transformer_sequences"
 
 for NAME in $SETS; do
     SAMPLES="results/sequences/$NAME.csv"
