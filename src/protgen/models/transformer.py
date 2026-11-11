@@ -13,8 +13,10 @@ class TransformerModel(nn.Module):
         self.transformer_enc = nn.TransformerEncoder(encoder_layer=layer, num_layers=layers)
         self.fc_head = nn.Linear(embedding_dim, 23)
 
+        # Family prediction head
+        self.family_head = nn.Linear(embedding_dim, 3)
 
-    def forward(self, x): # (B, L)
+    def encode(self, x): # (B, L)
         L = x.size(1) # during generation x has different lengths
         inp = self.embedding(x) # (B, L, D) 
         pos = self.positional_encoding(torch.arange(L, device=x.device)) # (L, D)
@@ -23,9 +25,20 @@ class TransformerModel(nn.Module):
 
         # construct upper triangular mask where 1 means ignore
         mask = torch.triu(torch.ones(L, L, dtype=torch.bool), diagonal=1).to(x.device) # (L, L)
-        encoded = self.transformer_enc(h, mask=mask) # (B, L, D)
+        return self.transformer_enc(h, mask=mask) # (B, L, D)
+
+    def forward_generation(self, x): # (B, L)
+        encoded = self.encode(x) # (B, L, D)
         logits = self.fc_head(encoded) # (B, L, 23)
         return logits
+
+    def forward_family(self, x): # (B, L)
+        encoded = self.encode(x) # (B, L, D)
+        family_logits = self.family_head(encoded) # (B, L, 3)
+        return family_logits
+
+    def forward(self, x): # (B, L)
+        return self.forward_generation(x)
 
 
 if __name__ == "__main__":

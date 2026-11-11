@@ -34,9 +34,52 @@ def transformer_inference(model, start_token, max_length, seed=None):
         seq = torch.cat((seq, next_token.view(1)))
     return seq
 
+@torch.no_grad()
+def guided_transformer_inference(model, start_token, target_family, guidance_strength=1.0, max_length=129, seed=None):
+    model.eval()
+    device = next(model.parameters()).device
+    if seed is not None:
+        torch.manual_seed(seed)
+
+    EOS_TOKEN = 2
+    amino_acids = torch.arange(3, 23, device=device)
+    seq = torch.tensor([start_token], dtype=torch.long, device=DEVICE)
+    while seq[-1] != 2 and len(seq) < max_length:
+        hidden = model.encode(seq.view(1, -1)) # (1, L, D)
+
+        # Generators next token logits
+        logits = model.fc_head(hidden)[0, -1] # (23,)
+        logits[:2] = -torch.inf # Block PAD and BOS
+
+        # Dont allow EOS token if sequence is only 1 long
+        if len(seq) == 1:
+            logits[EOS_TOKEN] = -torch.inf
+
+        scores = torch.log_softmax(logits, dim=-1)
+
+        if guidance_strength > 0:
+            prefixes = seq.unsqueeze(0).expand(20, -1) # (20, L)
+            candidates = torch.cat([prefixes, amino_acids[:, None]], dim=1) # (20, L+1)
+
+            # classify each candidate sequence
+            family_logits = model.forward_family(candidates)[:, -1, :]
+            family_log_probs = torch.log_softmax(family_logits, dim=-1) # (20, 3)
+
+            scores[amino_acids] += guidance_strength * family_log_probs[:, target_family]
+
+            if len(seq) > 1:
+                current_family_logits = model.family_head(hidden)[0, -1] # (3,) select last token for classification
+                current_family_log_probs = torch.log_softmax(current_family_logits, dim=-1)
+                scores[EOS_TOKEN] += guidance_strength * current_family_log_probs[target_family]
+
+        next_token = torch.distributions.Categorical(logits=scores).sample()
+        seq = torch.cat((seq, next_token.view(1)))
+            
+    return seq
+
 
 N_SEQ = 20
-model_name = "transformer" # ('mlp', 'transformer')
+model_name = "guided_transformer" # ('mlp', 'transformer', 'guided_transformer')
 start_token = 1 # <BOS> token
 
 seqs = []
@@ -67,5 +110,18 @@ elif model_name == "transformer":
     out_df = pd.DataFrame({"sequence": seqs})
     out_df.to_csv("results/sequences/transformer_sequences.csv", index=False)
     print("Saved generated sequences to: /results/sequences/transformer_sequences.csv")
+elif model_name == "guided_transformer":
+    model_path = "results/models/Transformer_family_head.pt"
+    model = TransformerModel()
+    model.load_state_dict(torch.load(model_path, map_location=DEVICE))
+    model.to(DEVICE)
+
+    for _ in range(N_SEQ):
+        decoded = train_data.decode(guided_transformer_inference(model=model, start_token=start_token, target_family=0, guidance_strength=1.0, max_length=129))
+        seqs.append(decoded)
+
+    out_df = pd.DataFrame({"sequence": seqs})
+    out_df.to_csv("results/sequences/guided_transformer_sequences.csv", index=False)
+    print("Saved generated sequences to: /results/sequences/guided_transformer_sequences.csv")
 else:
     print(f"model name {model_name} invalid")
