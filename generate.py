@@ -5,10 +5,9 @@ from protgen.models.mlp import NGramMLP
 from protgen.models.transformer import TransformerModel
 
 @torch.no_grad()
-def mlp_inference(model, context, start_token, max_length, seed=None):
+def mlp_inference(model, context, start_token, max_length):
     model.eval()
-    if seed is not None:
-        torch.manual_seed(seed)
+
     out = torch.zeros(context, dtype=torch.long, device=DEVICE)
     out[-1] = start_token
     while out[-1] != 2 and len(out) < max_length + context - 1:
@@ -21,10 +20,9 @@ def mlp_inference(model, context, start_token, max_length, seed=None):
     return out[context - 1:]
 
 @torch.no_grad()
-def transformer_inference(model, start_token, max_length, seed=None):
+def transformer_inference(model, start_token, max_length):
     model.eval()
-    if seed is not None:
-        torch.manual_seed(seed)
+
     seq = torch.tensor([start_token], dtype=torch.long, device=DEVICE)
     while seq[-1] != 2 and len(seq) < max_length:
         logits = model(seq.view(1, -1))[0, -1]   # (23,)
@@ -35,11 +33,9 @@ def transformer_inference(model, start_token, max_length, seed=None):
     return seq
 
 @torch.no_grad()
-def guided_transformer_inference(model, start_token, target_family, guidance_strength=1.0, max_length=129, seed=None):
+def guided_transformer_inference(model, start_token, target_family, guidance_strength=1.0, max_length=129):
     model.eval()
     device = next(model.parameters()).device
-    if seed is not None:
-        torch.manual_seed(seed)
 
     EOS_TOKEN = 2
     amino_acids = torch.arange(3, 23, device=device)
@@ -80,7 +76,12 @@ def guided_transformer_inference(model, start_token, target_family, guidance_str
 
 N_SEQ = 20
 model_name = "guided_transformer" # ('mlp', 'transformer', 'guided_transformer')
+guidance_strength = 1.0 # lambda
+target_family = 0
 start_token = 1 # <BOS> token
+seed = 42
+if seed is not None:
+    torch.manual_seed(seed)
 
 seqs = []
 
@@ -117,11 +118,11 @@ elif model_name == "guided_transformer":
     model.to(DEVICE)
 
     for _ in range(N_SEQ):
-        decoded = train_data.decode(guided_transformer_inference(model=model, start_token=start_token, target_family=0, guidance_strength=1.0, max_length=129))
+        decoded = train_data.decode(guided_transformer_inference(model=model, start_token=start_token, target_family=target_family, guidance_strength=guidance_strength, max_length=129))
         seqs.append(decoded)
 
     out_df = pd.DataFrame({"sequence": seqs})
-    out_df.to_csv("results/sequences/guided_transformer_sequences.csv", index=False)
-    print("Saved generated sequences to: /results/sequences/guided_transformer_sequences.csv")
+    out_df.to_csv(f"results/sequences/guided_transformer_sequences_fam{target_family}_lambda={guidance_strength}.csv", index=False)
+    print(f"Saved generated sequences to: /results/sequences/guided_transformer_sequences_fam{target_family}_lambda={guidance_strength}.csv")
 else:
     print(f"model name {model_name} invalid")
