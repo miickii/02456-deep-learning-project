@@ -254,20 +254,69 @@ def train_transformer_family_prediction(model, epochs, device):
 
     model.load_state_dict(best_model)
     model.eval()
+
+    # Evaluate the classifier on the test sequences
+
+    # Partial
+    n_family_total_partial = [0,0,0]
+    n_family_correct_partial = [0,0,0]
+
+    # Clean
+    n_family_total_clean = [0,0,0]
+    n_family_correct_clean = [0,0,0]
+
     with torch.no_grad():
         test_loss = 0.0
-        for x, _, y, _ in TEST_LOADER:
+        for x, _, y, lengths in TEST_LOADER:
             x = x.to(device)
             y = y.to(device=device) # (B,)
             logits = model.forward_family(x)
             targets = y[:, None].expand(-1, x.size(1)) # (B, L))
-            valid = x >= 3 # only include amino acids
+            valid = x >= 3 # only include amino acids            
 
             loss = F.cross_entropy(logits[valid], targets[valid])
         
             test_loss += loss.detach().item()
 
+            last_logits = logits[torch.arange(x.size(0), device=device), lengths]  # (B, 3)
+            preds_c = last_logits.argmax(-1)
+
+            for i in range(3):
+                # Partial sequences (eval at every step)
+                mask_p = (targets == i) & valid
+                n_family_total_partial[i] += mask_p.sum().item()
+                n_family_correct_partial[i] += (logits[mask_p].argmax(-1) == i).sum().item()
+
+                # Whole sequences (eval at last amino acid)
+                mask_c = y == i                                    # (B,)
+                n_family_total_clean[i] += mask_c.sum().item()
+                n_family_correct_clean[i] += (preds_c[mask_c] == i).sum().item()
+
+
+
         test_loss = test_loss / len(TEST_LOADER)
+
+        print(f"Final test loss: {test_loss:.4f} \n")
+
+        # Compute test accuracy
+
+        # Partial
+        test_accuracy_p = sum(n_family_correct_partial) / sum(n_family_total_partial)
+        fam_accs_p = [n_correct / n_total for n_correct, n_total in zip(n_family_correct_partial, n_family_total_partial)]
+
+        # Clean
+        test_accuracy_c = sum(n_family_correct_clean) / sum(n_family_total_clean)
+        fam_accs_c = [n_correct / n_total for n_correct, n_total in zip(n_family_correct_clean, n_family_total_clean)]
+
+        print("--- Partial test accuracy (prediction at every step in sequence) ---")
+        print(f"Overall test acc: {test_accuracy_p * 100:.2f}% \n")
+        for i in range(3):
+            print(f"{FAMILIES[i]} test acc: {fam_accs_p[i] * 100:.2f}%")
+
+        print("--- Clean test accuracy (prediction for whole sequence) ---")
+        print(f"Overall test acc: {test_accuracy_c * 100:.2f}% \n")
+        for i in range(3):
+            print(f"{FAMILIES[i]} test acc: {fam_accs_c[i] * 100:.2f}%")
 
     torch.save(best_model, SAVE_DIR+"Transformer_family_head.pt")
     print(f"Saved best model state dict to: {SAVE_DIR+'Transformer_family_head.pt'}")
