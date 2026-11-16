@@ -2,8 +2,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 import os
 import copy
+from itertools import product
 
 from protgen.data import ProteinDataset, IGNORE_INDEX, FAMILIES
 from torch.utils.data import DataLoader
@@ -12,13 +15,21 @@ from protgen.models.mlp import NGramMLP
 from protgen.models.transformer import TransformerModel
 
 
-BATCH_SIZE = 32
-LR = 0.001
-EPOCHS = 5
+BATCH_SIZE = 1024
+LR = 0.0005
+EPOCHS = 100
 PATIENCE = 5
 CONTEXT = 3
 SAVE_DIR = "results/models/"
 os.makedirs(SAVE_DIR, exist_ok=True)
+
+# Architecture hyperparameters
+
+N_LAYERS = [1, 2, 4]
+DROPOUT = [0.0, 0.1, 0.3]
+EMBEDDING_DIM = [64, 128, 256]
+
+HYPERPARAMETERS = [N_LAYERS, DROPOUT, EMBEDDING_DIM]
 
 
 if torch.cuda.is_available():
@@ -122,7 +133,7 @@ def train_MLP(model, opt, context, epochs, device):
 def train_Transformer(model, opt, epochs, device):
     train_losses, val_losses = [], []
     best_val_loss = 1e6
-    best_model = model.state_dict()
+    best_model = copy.deepcopy(model.state_dict())
     epochs_without_improvement = 0
     for epoch in range(epochs):
 
@@ -169,6 +180,51 @@ def train_Transformer(model, opt, epochs, device):
         print(f"train loss: {train_loss:.4f} \t val loss: {val_loss:.4f}")
 
     model.load_state_dict(best_model)
+    return best_val_loss
+
+def hyperparameter_sweep(device, epochs):
+    print("--- Performing hyperparameter sweep ---")
+    print(f"Number of transformer layers: {N_LAYERS}")
+    print(f"Dropout: {DROPOUT}")
+    print(f"Embedding dimension (input): {EMBEDDING_DIM}")
+
+    hyperparams = list(product(N_LAYERS, DROPOUT, EMBEDDING_DIM))
+    val_losses = []
+    result_rows = []
+    best_val_loss, best_state = float("inf"), None
+    for params in hyperparams:
+        n_layers, dropout, embed_dim = params
+        model = TransformerModel(layers=n_layers, dropout=dropout, embedding_dim=embed_dim).to(device)
+        opt = torch.optim.Adam(model.parameters(), lr=LR)
+        val_loss = train_Transformer(model, opt, epochs, device)
+        val_losses.append(val_loss)
+        result_rows.append({"num_layers": n_layers, "dropout": dropout, "embedding_dim": embed_dim, "val_loss": val_loss})
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            best_state = copy.deepcopy(model.state_dict())
+
+    out_df = pd.DataFrame(result_rows)
+    out_df.to_csv(f"results/models/hyperparameter_sweep.csv", index=False)
+
+    # select parameters with lowest val loss
+    n_layers, dropout, embed_dim = hyperparams[np.argmin(val_losses)]
+    print("Best params found:")
+    print(f"transformer layers: {n_layers} \t dropout: {dropout} \t embedding dimension: {embed_dim}")
+
+    # rebuild best model from its saved weights
+    config = dict(layers=n_layers, dropout=dropout, embedding_dim=embed_dim)
+    model = TransformerModel(**config).to(device)
+    model.load_state_dict(best_state)
+
+    torch.save({"state_dict": best_state, "config": config}, SAVE_DIR+"Transformer.pt")
+    print(f"Saved best model state dict to: {SAVE_DIR+"Transformer.pt"}")
+
+    test_loss = test_final_model(model, device)
+
+    print(f"Final test loss: {test_loss:.4f}")
+
+
+def test_final_model(model, device):
     model.eval()
     with torch.no_grad():
         test_loss = 0.0
@@ -180,12 +236,9 @@ def train_Transformer(model, opt, epochs, device):
                 test_loss += loss.detach().item()
         test_loss = test_loss / len(TEST_LOADER)
 
-    print(f"Final test loss: {test_loss:.4f}")
+    return test_loss
 
-    torch.save(best_model, SAVE_DIR+"Transformer.pt")
-    print(f"Saved best model state dict to: {SAVE_DIR+"Transformer.pt"}")
-
-def train_transformer_family_prediction(model, epochs, device):
+def train_transformer_family_prediction(model, epochs, device, config):
     train_losses, val_losses = [], []
     best_val_loss = 1e6
     best_model = copy.deepcopy(model.state_dict())
@@ -318,7 +371,7 @@ def train_transformer_family_prediction(model, epochs, device):
         for i in range(3):
             print(f"{FAMILIES[i]} test acc: {fam_accs_c[i] * 100:.2f}%")
 
-    torch.save(best_model, SAVE_DIR+"Transformer_family_head.pt")
+    torch.save({"state_dict": best_model, "config": config}, SAVE_DIR+"Transformer_family_head.pt")
     print(f"Saved best model state dict to: {SAVE_DIR+'Transformer_family_head.pt'}")
 
 if __name__ == "__main__":
@@ -334,6 +387,7 @@ if __name__ == "__main__":
     # train_Transformer(model=model, opt=opt, epochs=EPOCHS, device=DEVICE)
 
     # Train transformer family prediction head
-    model = TransformerModel().to(DEVICE)
-    model.load_state_dict(torch.load(SAVE_DIR+"Transformer.pt"))
-    train_transformer_family_prediction(model=model, epochs=EPOCHS, device=DEVICE)
+    ckpt = torch.load(SAVE_DIR+"Transformer.pt")
+    model = TransformerModel(**ckpt["config"]).to(DEVICE)
+    model.load_state_dict(ckpt["state_dict"])
+    train_transformer_family_prediction(model=model, epochs=EPOCHS, device=DEVICE, config=ckpt["config"])

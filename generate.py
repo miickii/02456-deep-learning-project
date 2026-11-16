@@ -100,8 +100,9 @@ if model_name == "mlp":
     print("Saved generated sequences to: /results/sequences/mlp_sequences.csv")
 elif model_name == "transformer":
     model_path = "results/models/Transformer.pt"
-    model = TransformerModel()
-    model.load_state_dict(torch.load(model_path, map_location=DEVICE))
+    ckpt = torch.load(model_path, map_location=DEVICE)
+    model = TransformerModel(**ckpt["config"])
+    model.load_state_dict(ckpt["state_dict"])
     model.to(DEVICE)
 
     for _ in range(N_SEQ):
@@ -113,8 +114,9 @@ elif model_name == "transformer":
     print("Saved generated sequences to: /results/sequences/transformer_sequences.csv")
 elif model_name == "guided_transformer":
     model_path = "results/models/Transformer_family_head.pt"
-    model = TransformerModel()
-    model.load_state_dict(torch.load(model_path, map_location=DEVICE))
+    ckpt = torch.load(model_path, map_location=DEVICE)
+    model = TransformerModel(**ckpt["config"])
+    model.load_state_dict(ckpt["state_dict"])
     model.to(DEVICE)
 
     for _ in range(N_SEQ):
