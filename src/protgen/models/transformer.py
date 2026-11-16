@@ -37,8 +37,52 @@ class TransformerModel(nn.Module):
         family_logits = self.family_head(encoded) # (B, L, 3)
         return family_logits
 
-    def forward(self, x): # (B, L)
+    def forward(self, x, y=None): # (B, L)
         return self.forward_generation(x)
+
+class TransformerCFG(TransformerModel):
+    def __init__(self, nheads=4, layers=4, embedding_dim=128,
+                 dim_mlp=256, dropout=0.1, activation_fn='relu', p_drop=0.15):
+        super().__init__(nheads, layers, embedding_dim, dim_mlp, dropout, activation_fn)
+        self.p_drop = p_drop
+        self.null_label = 3 # families are 0, 1, 2 -> index 3 is the null label
+        # padding_idx=NULL_LABEL -> null label embedding is a fixed zero vector
+        self.label_embedding = nn.Embedding(4, embedding_dim, padding_idx=self.null_label)
+
+    def drop_labels(self, y): # (B)
+        # replace each label with the null label with probability p_drop
+        drop = torch.rand(y.shape, device=y.device) < self.p_drop
+        return torch.where(drop, torch.full_like(y, self.null_label), y)
+
+    def encode(self, x, y): # (B, L), (B)
+        L = x.size(1) # during generation x has different lengths
+        inp = self.embedding(x) # (B, L, D)
+        pos = self.positional_encoding(torch.arange(L, device=x.device)) # (L, D)
+        label = self.label_embedding(y).unsqueeze(1) # (B, D) -> (B, 1, D)
+        # broadcasting: (B, L, D) + (L, D) + (B, 1, D) -> (B, L, D)
+        h = inp + pos + label # label embedding is added to every position
+
+        # construct upper triangular mask where 1 means ignore
+        mask = torch.triu(torch.ones(L, L, dtype=torch.bool), diagonal=1).to(x.device) # (L, L)
+        return self.transformer_enc(h, mask=mask) # (B, L, D)
+
+    def forward_generation(self, x, y): # (B, L), (B)
+        y = self.drop_labels(y)
+        encoded = self.encode(x, y) # (B, L, D)
+        return self.fc_head(encoded) # (B, L, 23)
+
+    def forward(self, x, y): # (B, L), (B)
+        return self.forward_generation(x, y)
+
+    @torch.no_grad()
+    def cfg_logits(self, x, y, w): # (B, L), (B), float
+        # Eq. (12): (1 + w) * log p(x_i | x_<i, y) - w * log p(x_i | x_<i, null)
+        y_null = torch.full_like(y, self.null_label)
+        logp_cond = self.forward_generation(x, y).log_softmax(-1) # (B, L, 23)
+        logp_uncond = self.forward_generation(x, y_null).log_softmax(-1) # (B, L, 23)
+        return (1 + w) * logp_cond - w * logp_uncond
+
+
 
 
 if __name__ == "__main__":

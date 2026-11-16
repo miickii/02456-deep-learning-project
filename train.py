@@ -12,12 +12,12 @@ from protgen.data import ProteinDataset, IGNORE_INDEX, FAMILIES
 from torch.utils.data import DataLoader
 
 from protgen.models.mlp import NGramMLP
-from protgen.models.transformer import TransformerModel
+from protgen.models.transformer import TransformerModel, TransformerCFG
 
 
 BATCH_SIZE = 1024
 LR = 0.0005
-EPOCHS = 100
+EPOCHS = 200
 PATIENCE = 5
 CONTEXT = 3
 SAVE_DIR = "results/models/"
@@ -128,7 +128,7 @@ def train_MLP(model, opt, context, epochs, device):
     print(f"Final test loss: {test_loss:.4f}")
 
     torch.save(best_model, SAVE_DIR+"3Gram_mlp.pt")
-    print(f"Saved best model state dict to: {SAVE_DIR+"3Gram_mlp.pt"}")
+    print(f"Saved best model state dict to: {SAVE_DIR+'3Gram_mlp.pt'}")
 
 def train_Transformer(model, opt, epochs, device):
     train_losses, val_losses = [], []
@@ -138,16 +138,16 @@ def train_Transformer(model, opt, epochs, device):
     for epoch in range(epochs):
 
         if epochs_without_improvement >= PATIENCE:
-            print(f"--- Early stopping ---")
+            print(f"--- Early stopping (epoch ({epoch})) ---")
             break
 
         train_loss = 0.0
-        print(f"Starting epoch {epoch}")
 
         model.train()
-        for x, x_shifted, _, _ in TRAIN_LOADER:
-            x, x_shifted = x.to(device), x_shifted.to(device)
-            logits = model(x)
+        for x, x_shifted, y, _ in TRAIN_LOADER:
+            x, x_shifted, y = x.to(device), x_shifted.to(device), y.to(device)
+
+            logits = model(x,y)
             loss = F.cross_entropy(logits.reshape(-1, 23), x_shifted.reshape(-1), ignore_index=IGNORE_INDEX)
             
             opt.zero_grad()
@@ -162,9 +162,9 @@ def train_Transformer(model, opt, epochs, device):
         model.eval()
         with torch.no_grad():
             val_loss = 0.0
-            for x, x_shifted, _, _ in VAL_LOADER:
-                    x, x_shifted = x.to(device), x_shifted.to(device)
-                    logits = model(x)
+            for x, x_shifted, y, _ in VAL_LOADER:
+                    x, x_shifted, y = x.to(device), x_shifted.to(device), y.to(device)
+                    logits = model(x,y)
                     loss = F.cross_entropy(logits.reshape(-1, 23), x_shifted.reshape(-1), ignore_index=IGNORE_INDEX)
             
                     val_loss += loss.detach().item()
@@ -177,8 +177,8 @@ def train_Transformer(model, opt, epochs, device):
             else:
                 epochs_without_improvement += 1
 
-        print(f"train loss: {train_loss:.4f} \t val loss: {val_loss:.4f}")
-
+        # print(f"train loss: {train_loss:.4f} \t val loss: {val_loss:.4f}")
+    print(f"Best val loss: {best_val_loss}")
     model.load_state_dict(best_model)
     return best_val_loss
 
@@ -194,7 +194,7 @@ def hyperparameter_sweep(device, epochs):
     best_val_loss, best_state = float("inf"), None
     for params in hyperparams:
         n_layers, dropout, embed_dim = params
-        model = TransformerModel(layers=n_layers, dropout=dropout, embedding_dim=embed_dim).to(device)
+        model = TransformerCFG(layers=n_layers, dropout=dropout, embedding_dim=embed_dim).to(device)
         opt = torch.optim.Adam(model.parameters(), lr=LR)
         val_loss = train_Transformer(model, opt, epochs, device)
         val_losses.append(val_loss)
@@ -204,7 +204,7 @@ def hyperparameter_sweep(device, epochs):
             best_state = copy.deepcopy(model.state_dict())
 
     out_df = pd.DataFrame(result_rows)
-    out_df.to_csv(f"results/models/hyperparameter_sweep.csv", index=False)
+    out_df.to_csv(f"results/models/hyperparameter_sweep_CFG.csv", index=False)
 
     # select parameters with lowest val loss
     n_layers, dropout, embed_dim = hyperparams[np.argmin(val_losses)]
@@ -213,11 +213,11 @@ def hyperparameter_sweep(device, epochs):
 
     # rebuild best model from its saved weights
     config = dict(layers=n_layers, dropout=dropout, embedding_dim=embed_dim)
-    model = TransformerModel(**config).to(device)
+    model = TransformerCFG(**config).to(device)
     model.load_state_dict(best_state)
 
-    torch.save({"state_dict": best_state, "config": config}, SAVE_DIR+"Transformer.pt")
-    print(f"Saved best model state dict to: {SAVE_DIR+"Transformer.pt"}")
+    torch.save({"state_dict": best_state, "config": config}, SAVE_DIR+"Transformer_CFG.pt")
+    print(f"Saved best model state dict to: {SAVE_DIR+"Transformer_CFG.pt"}")
 
     test_loss = test_final_model(model, device)
 
@@ -228,9 +228,9 @@ def test_final_model(model, device):
     model.eval()
     with torch.no_grad():
         test_loss = 0.0
-        for x, x_shifted, _, _ in TEST_LOADER:
-                x, x_shifted = x.to(device), x_shifted.to(device)
-                logits = model(x)
+        for x, x_shifted, y, _ in TEST_LOADER:
+                x, x_shifted, y = x.to(device), x_shifted.to(device), y.to(device)
+                logits = model(x,y)
                 loss = F.cross_entropy(logits.reshape(-1, 23), x_shifted.reshape(-1), ignore_index=IGNORE_INDEX)
         
                 test_loss += loss.detach().item()
@@ -379,15 +379,17 @@ if __name__ == "__main__":
     # opt = torch.optim.Adam(model.parameters(), lr=LR)
 
     # train_MLP(model=model, opt=opt, context=CONTEXT, epochs=EPOCHS, device=DEVICE)
-    
+    hyperparameter_sweep(DEVICE, EPOCHS)
     # Train transformer generation model
+    # model = TransformerCFG().to(DEVICE)
     # model = TransformerModel().to(DEVICE)
     # opt = torch.optim.Adam(model.parameters(), lr=LR)
 
     # train_Transformer(model=model, opt=opt, epochs=EPOCHS, device=DEVICE)
+    # test_final_model(model=model, device=DEVICE)
 
     # Train transformer family prediction head
-    ckpt = torch.load(SAVE_DIR+"Transformer.pt")
-    model = TransformerModel(**ckpt["config"]).to(DEVICE)
-    model.load_state_dict(ckpt["state_dict"])
-    train_transformer_family_prediction(model=model, epochs=EPOCHS, device=DEVICE, config=ckpt["config"])
+    # ckpt = torch.load(SAVE_DIR+"Transformer.pt")
+    # model = TransformerModel(**ckpt["config"]).to(DEVICE)
+    # model.load_state_dict(ckpt["state_dict"])
+    # train_transformer_family_prediction(model=model, epochs=EPOCHS, device=DEVICE, config=ckpt["config"])
