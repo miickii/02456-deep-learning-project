@@ -66,8 +66,11 @@ class TransformerCFG(TransformerModel):
         mask = torch.triu(torch.ones(L, L, dtype=torch.bool), diagonal=1).to(x.device) # (L, L)
         return self.transformer_enc(h, mask=mask) # (B, L, D)
 
-    def forward_generation(self, x, y): # (B, L), (B)
-        y = self.drop_labels(y)
+    def forward_generation(self, x, y, drop=True): # (B, L), (B)
+        # label dropout is on for training AND validation (so val loss also covers the unconditional distribution)
+        # cfg_logits turns it off, since it chooses conditional / unconditional explicitly
+        if drop:
+            y = self.drop_labels(y)
         encoded = self.encode(x, y) # (B, L, D)
         return self.fc_head(encoded) # (B, L, 23)
 
@@ -78,8 +81,8 @@ class TransformerCFG(TransformerModel):
     def cfg_logits(self, x, y, w): # (B, L), (B), float
         # Eq. (12): (1 + w) * log p(x_i | x_<i, y) - w * log p(x_i | x_<i, null)
         y_null = torch.full_like(y, self.null_label)
-        logp_cond = self.forward_generation(x, y).log_softmax(-1) # (B, L, 23)
-        logp_uncond = self.forward_generation(x, y_null).log_softmax(-1) # (B, L, 23)
+        logp_cond = self.forward_generation(x, y, drop=False).log_softmax(-1) # (B, L, 23)
+        logp_uncond = self.forward_generation(x, y_null, drop=False).log_softmax(-1) # (B, L, 23)
         return (1 + w) * logp_cond - w * logp_uncond
 
 
