@@ -375,11 +375,11 @@ def train_transformer_family_prediction(model, epochs, device, config):
     print(f"Saved best model state dict to: {SAVE_DIR+'Transformer_family_head.pt'}")
 
 if __name__ == "__main__":
-    # model = NGramMLP(context=CONTEXT).to(DEVICE)
-    # opt = torch.optim.Adam(model.parameters(), lr=LR)
+    model = NGramMLP(context=CONTEXT).to(DEVICE)
+    opt = torch.optim.Adam(model.parameters(), lr=LR)
 
-    # train_MLP(model=model, opt=opt, context=CONTEXT, epochs=EPOCHS, device=DEVICE)
-    hyperparameter_sweep(DEVICE, EPOCHS)
+    train_MLP(model=model, opt=opt, context=CONTEXT, epochs=EPOCHS, device=DEVICE)
+    #hyperparameter_sweep(DEVICE, EPOCHS)
     # Train transformer generation model
     # model = TransformerCFG().to(DEVICE)
     # model = TransformerModel().to(DEVICE)
