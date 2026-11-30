@@ -23,16 +23,21 @@
 set -eu
 # cd "$(dirname "$0")/.."
 
-SETS="mlp_sequences transformer_sequences"
+MODEL="classifier_transformer"   # or CFG_transformer
+TARGETS="0 1 2"
+SETS="lambda_0.25 lambda_0.5 lambda_0.75 lambda_1.0 lambda_1.5 lambda_2.0 lambda_3.0 lambda_5.0"
 
-for NAME in $SETS; do
-    SAMPLES="results/sequences/$NAME.csv"
-    if [ ! -f "$SAMPLES" ]; then
-        echo "== $NAME: no $SAMPLES, skipping"
-        continue
-    fi
-    echo "== $NAME"
-    bash hpc/run_eval.sh "$SAMPLES"
+for TARGET in $TARGETS; do
+    for NAME in $SETS; do
+        SAMPLES="results/sequences/$MODEL/target_$TARGET/$NAME.csv"
+        OUT="results/eval/$MODEL/target_$TARGET/$NAME"
+        if [ ! -f "$SAMPLES" ]; then
+            echo "== target_$TARGET/$NAME: no $SAMPLES, skipping"
+            continue
+        fi
+        echo "== target_$TARGET/$NAME"
+        bash hpc/run_eval.sh "$SAMPLES" "$OUT"
+    done
 done
 
-echo "Done. Each set is in results/eval/<name>/"
+echo "Done. Each set is in results/eval/$MODEL/target_<x>/<name>/"
