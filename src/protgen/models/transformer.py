@@ -79,7 +79,6 @@ class TransformerCFG(TransformerModel):
 
     @torch.no_grad()
     def cfg_logits(self, x, y, w): # (B, L), (B), float
-        # Eq. (12): (1 + w) * log p(x_i | x_<i, y) - w * log p(x_i | x_<i, null)
         y_null = torch.full_like(y, self.null_label)
         logp_cond = self.forward_generation(x, y, drop=False).log_softmax(-1) # (B, L, 23)
         logp_uncond = self.forward_generation(x, y_null, drop=False).log_softmax(-1) # (B, L, 23)
